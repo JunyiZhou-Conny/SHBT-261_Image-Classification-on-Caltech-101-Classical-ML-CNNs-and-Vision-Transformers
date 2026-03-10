@@ -1,0 +1,382 @@
+\pdfoutput=1
+\documentclass[11pt]{article}
+\usepackage{acl2023}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{subcaption}
+\usepackage[font=small,labelfont=bf]{caption}
+
+% ─── reduce caption spacing slightly to save space ────────────────────────────
+\setlength{\abovecaptionskip}{4pt}
+\setlength{\belowcaptionskip}{2pt}
+
+\title{Image Classification on Caltech-101:\\
+       Comparing Classical ML, CNNs, and Vision Transformers}
+
+\author{Junyi (Conny) Zhou \\
+  Harvard University \\
+  \texttt{junyizhou@hsph.harvard.edu}}
+
+\begin{document}
+\maketitle
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{abstract}
+I present a systematic comparison of three image-classification approaches
+on the Caltech-101 benchmark (8{,}677 images, 101 categories):
+(1) a classical pipeline based on Histogram of Oriented Gradients (HOG)
+features with a Random Forest classifier,
+(2) a ResNet-18 convolutional network fine-tuned from ImageNet weights, and
+(3) a Vision Transformer (ViT-B/16) also fine-tuned from ImageNet.
+ResNet-18 achieves 95.3\% Top-1 test accuracy, and ViT-B/16 achieves
+97.2\% Top-1 test accuracy, both dramatically outperforming HOG+RF (50.7\%).
+Ablation studies on ResNet-18 further reveal that minimal data augmentation
+and SGD optimizer generalise better than heavier augmentation or adaptive
+optimizers in the fine-tuning regime on this small dataset.
+Code: \url{https://github.com/JunyiZhou-Conny/SHBT-261_Image-Classification-on-Caltech-101-Classical-ML-CNNs-and-Vision-Transformers.git}
+\end{abstract}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Introduction}
+% ─────────────────────────────────────────────────────────────────────────────
+
+Image classification is a fundamental task in computer vision, with
+applications spanning medical diagnosis, autonomous vehicles, and content
+moderation. The field has evolved through several paradigm shifts: from
+hand-crafted feature engineering, through deep convolutional networks
+\citep{resnet}, to attention-based Vision Transformers
+\citep{vit} that now dominate many benchmarks.
+
+Understanding the practical trade-offs among these paradigms — accuracy,
+compute cost, and data efficiency — is critical for practitioners.
+In this project, I conduct a controlled comparison on Caltech-101
+\citep{caltech101}, a medium-scale benchmark with pronounced class imbalance
+and only $\approx$60 training images per class on average. This setting tests
+whether transformers' larger model capacity translates to gains even when
+data is scarce, and whether the conventional wisdom favouring simpler
+fine-tuning recipes holds up empirically.
+
+My contributions are:
+\begin{itemize}
+  \item A head-to-head comparison of three distinct model families on
+        Caltech-101 under a fair experimental protocol.
+  \item Ablation studies quantifying the independent effects of
+        data augmentation strategy and optimizer choice for CNN fine-tuning.
+  \item Actionable insights on when to prefer SGD over adaptive optimizers
+        and why heavier augmentation can \textit{hurt} on fine-grained
+        small datasets.
+\end{itemize}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Methods}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\subsection{Dataset}
+
+Caltech-101 \citep{caltech101} contains 8{,}677 images spanning 101 object
+categories plus a background class (excluded). Per-class counts range from
+31 to 800, creating significant class imbalance.
+I partition the data into train / validation / test with a 70\,/\,15\,/\,15
+stratified split \citep{sklearn} (\texttt{random\_state=42}), yielding
+6{,}073 / 1{,}302 / 1{,}302 images.
+All images are resized to $224{\times}224$ pixels and normalised with
+ImageNet statistics (mean $[0.485, 0.456, 0.406]$,
+std $[0.229, 0.224, 0.225]$).
+
+\subsection{Model 1: HOG + Random Forest}
+
+Each image is resized to $128{\times}128$, converted to grayscale, and a
+Histogram of Oriented Gradients (HOG) descriptor \citep{hog} is extracted
+using 9 orientation bins, $8{\times}8$-pixel cells, and $2{\times}2$-cell
+blocks, producing an 8{,}100-dimensional feature vector.
+A Random Forest with 300 trees and balanced class weights is trained on
+these descriptors entirely on CPU.
+
+\subsection{Model 2: ResNet-18 (Fine-tuned)}
+
+I fine-tune a ResNet-18 \citep{resnet} pretrained on ImageNet
+\citep{imagenet} by replacing the final fully-connected layer with a new
+linear projection to 101 classes.
+All backbone parameters are updated end-to-end.
+Training uses Adam ($\text{lr}=10^{-3}$), cross-entropy loss with label
+smoothing ($\varepsilon=0.1$), and ReduceLROnPlateau scheduling
+(patience=3, factor=0.5) for 20 epochs with batch size 64 on a single
+NVIDIA T4 GPU (Google Colab).
+The checkpoint with the best validation accuracy is retained.
+Data augmentation during training consists of random horizontal flipping
+(``baseline'' augmentation).
+
+\subsection{Model 3: ViT-B/16 (Fine-tuned)}
+
+I fine-tune a Vision Transformer ViT-B/16 \citep{vit} pretrained on
+ImageNet-1K \citep{imagenet}, replacing the classification head with a
+linear layer for 101 classes.
+I use AdamW ($\text{lr}=10^{-4}$, weight decay $0.01$) with cosine
+annealing ($T_{\max}=20$) for 20 epochs, batch size 64, on a single
+NVIDIA T4 GPU (Google Colab).
+The best-validation checkpoint is saved.
+
+\subsection{Ablation Studies}
+\label{sec:ablation_methods}
+
+I ablate ResNet-18 along two independent axes (15 training epochs each;
+all other hyperparameters held fixed).
+
+\paragraph{Data augmentation.}
+\textbf{Baseline} (resize $+$ random horizontal flip);
+\textbf{Moderate} (random resized crop, colour jitter
+$\pm$0.2 on brightness/contrast/saturation/hue);
+\textbf{Heavy} (random rotation $\pm$15$^\circ$, random grayscale $p{=}0.1$,
+random resized crop, stronger colour jitter).
+
+\paragraph{Optimizer.}
+Adam ($\text{lr}=10^{-3}$);
+SGD with momentum ($\mu=0.9$, $\text{lr}=10^{-3}$);
+AdamW ($\text{lr}=10^{-3}$, weight decay $0.01$).
+
+\subsection{Evaluation Metrics}
+
+I report \textbf{Top-1 accuracy} (fraction correctly classified),
+\textbf{Top-5 accuracy} (ground truth in top-5 predictions), and
+macro-averaged precision / recall / F1 on the held-out test set.
+Training wall-clock time is measured on the NVIDIA T4 GPU provided by
+Google Colab free tier.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Results}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\subsection{Model Comparison}
+
+Table~\ref{tab:comparison} and Figure~\ref{fig:bar_comparison} summarise
+the test-set results for all three models.
+ViT-B/16 achieves the highest accuracy (97.2\% Top-1, 99.8\% Top-5),
+outperforming ResNet-18 by 1.8 percentage points at the cost of roughly
+$9\times$ more training time (4{,}737 vs.\ 508 seconds).
+Both deep models vastly outperform the classical baseline ($+$46 pp
+over HOG+RF Top-1).
+
+\begin{table}[t]
+  \centering
+  \small
+  \caption{Test-set performance comparison. ``Val Top-1'' is the best
+    validation accuracy observed during training.}
+  \label{tab:comparison}
+  \begin{tabular}{lcccr}
+    \toprule
+    \textbf{Model} & \textbf{Val} & \textbf{Test} & \textbf{Top-5}
+      & \textbf{Time (s)} \\
+    \midrule
+    HOG + RF   & 0.488 & 0.507 & 0.674 &   876 \\
+    ResNet-18  & 0.950 & 0.953 & 0.995 &   508 \\
+    ViT-B/16   & \textbf{0.969} & \textbf{0.972} & \textbf{0.998}
+      & 4{,}737 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{../plots/model_comparison_bar.png}
+  \caption{Top-1 (dark) and Top-5 (light) test accuracy by model.
+    Transfer-learned deep models dramatically outperform the HOG+RF baseline.}
+  \label{fig:bar_comparison}
+\end{figure}
+
+\subsection{Training Curves}
+
+Figure~\ref{fig:resnet_curves} shows training and validation curves
+for ResNet-18. The model converges rapidly: validation accuracy exceeds
+88\% after just three epochs and the training and validation accuracy curves
+remain tightly coupled throughout, indicating minimal overfitting.
+
+Figure~\ref{fig:vit_curves} shows the equivalent curves for ViT-B/16.
+ViT converges more slowly (higher loss in early epochs) but ultimately
+surpasses ResNet-18, consistent with the self-attention mechanism requiring
+more gradient updates to fully adapt the positional embeddings and patch
+projections to a new domain.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{../plots/resnet18_curves.png}
+  \caption{ResNet-18 training/validation loss (left) and accuracy (right)
+    over 20 epochs. Rapid convergence and minimal gap between training and
+    validation curves indicate effective transfer learning.}
+  \label{fig:resnet_curves}
+\end{figure*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{../plots/vit_curves.png}
+  \caption{ViT-B/16 training/validation loss (left) and accuracy (right)
+    over 20 epochs. Slower early convergence but a higher final validation
+    accuracy than ResNet-18 (96.9\% vs.\ 95.0\%).}
+  \label{fig:vit_curves}
+\end{figure*}
+
+\subsection{Ablation Studies}
+
+\paragraph{Data augmentation.}
+Table~\ref{tab:aug_ablation} shows that the \textit{baseline} augmentation
+strategy (resize + horizontal flip) yields the highest accuracy (94.2\%
+test Top-1), while moderate and heavy strategies degrade performance by
+1.7 and 4.3 percentage points, respectively.
+
+\begin{table}[t]
+  \centering
+  \small
+  \caption{Augmentation ablation on ResNet-18 (15 epochs, Adam).}
+  \label{tab:aug_ablation}
+  \begin{tabular}{lccc}
+    \toprule
+    \textbf{Augmentation} & \textbf{Val} & \textbf{Test Top-1}
+      & \textbf{Top-5} \\
+    \midrule
+    Baseline  & \textbf{0.937} & \textbf{0.942} & \textbf{0.991} \\
+    Moderate  & 0.927 & 0.926 & 0.986 \\
+    Heavy     & 0.908 & 0.899 & 0.975 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Optimizer.}
+Table~\ref{tab:opt_ablation} shows that SGD with momentum outperforms both
+adaptive-gradient methods, reaching 96.4\% test Top-1 compared with 94.3\%
+for Adam and 94.9\% for AdamW (all 15 epochs).
+
+\begin{table}[t]
+  \centering
+  \small
+  \caption{Optimizer ablation on ResNet-18 (15 epochs, baseline augmentation).}
+  \label{tab:opt_ablation}
+  \begin{tabular}{lccc}
+    \toprule
+    \textbf{Optimizer} & \textbf{Val} & \textbf{Test Top-1} & \textbf{Top-5} \\
+    \midrule
+    Adam   & 0.939 & 0.943 & 0.993 \\
+    AdamW  & 0.945 & 0.949 & --- \\
+    SGD    & \textbf{0.956} & \textbf{0.964} & \textbf{0.995} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Figure~\ref{fig:ablation_curves} shows the full validation-accuracy
+trajectories for both ablation axes.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{../plots/ablation_curves.png}
+  \caption{Validation accuracy trajectories for augmentation (left) and
+    optimizer (right) ablations on ResNet-18 (15 epochs).
+    Heavier augmentation consistently suppresses accuracy;
+    SGD converges fastest and achieves the highest final accuracy.}
+  \label{fig:ablation_curves}
+\end{figure*}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Discussion}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\paragraph{HOG + Random Forest.}
+The classical pipeline achieves 50.7\% test Top-1 accuracy — non-trivial
+given 101 classes (chance $\approx$1\%) yet roughly 45 pp below ResNet-18.
+HOG captures local gradient orientations but cannot model the long-range
+spatial relationships or high-level semantic content that distinguish many
+Caltech-101 categories.
+Per-class F1 analysis reveals that geometrically regular, high-contrast
+categories (\textit{Faces}, \textit{Motorbikes}, \textit{Airplanes})
+are learned reliably ($F_1{>}0.85$), whereas visually ambiguous or
+low-frequency classes suffer severely, confirming the limitations of
+hand-crafted features for fine-grained recognition.
+
+\paragraph{ResNet-18.}
+Fine-tuned ResNet-18 achieves 95.3\% Top-1 at 508 seconds of GPU training
+— a $1.88\times$ relative accuracy improvement over HOG+RF at a fraction
+of the time. ImageNet pretraining provides generic low-level and mid-level
+visual features that transfer readily to Caltech-101. The tight coupling
+between training and validation accuracy curves confirms that transfer
+learning effectively mitigates overfitting, even though the dataset has
+only $\approx$60 training images per class.
+
+\paragraph{ViT-B/16.}
+ViT-B/16 achieves 97.2\% Top-1 accuracy, outperforming ResNet-18 by
+1.84 pp. This result is notable: ViT typically requires larger datasets
+than CNNs to fully realise its capacity advantage, yet here it benefits
+sufficiently from ImageNet-1K pretraining to outperform ResNet-18 even
+at Caltech-101's modest scale. The trade-off is a $9.3\times$ increase in
+training time (4,737 vs.\ 508 seconds), which may matter in resource-
+constrained settings. The slower early convergence of ViT (Figure
+\ref{fig:vit_curves}) is consistent with its self-attention layers
+requiring more gradient steps to adapt patch embeddings and positional
+encodings to a new domain.
+
+\paragraph{Ablation — Data augmentation.}
+Counterintuitively, the minimal augmentation strategy (resize + horizontal
+flip) yields the highest accuracy, while moderate and heavy augmentation
+degrade performance.
+This finding is readily explained by the nature of Caltech-101: colour,
+orientation, and spatial layout are \textit{diagnostically informative} for
+many categories (\textit{flamingo}, \textit{stop\_sign}, \textit{dollar\_bill}).
+Aggressive colour jitter and random rotation destroy these discriminative
+cues, acting as noise rather than regularisation.
+The result highlights a key principle: \textit{domain-appropriate augmentation
+matters more than generic heavier regularisation on small, fine-grained
+datasets}.
+
+\paragraph{Ablation — Optimizer.}
+SGD with momentum outperforms both Adam and AdamW by 2.1 and 1.5 pp,
+respectively. This aligns with the well-established observation that SGD
+tends to find flatter loss minima that generalise better, particularly in
+the fine-tuning regime where the pre-trained features already lie near a
+good basin \citep{keskar2017}. Interestingly, the best SGD result (15
+epochs, 96.4\%) even exceeds the full 20-epoch Adam run in my main
+experiment (95.3\%), implying that optimizer choice has a larger impact
+than additional training epochs for this task.
+
+\paragraph{Limitations.}
+(1) Caltech-101 is small by modern standards; ViT may further widen the gap
+on larger datasets where its capacity is better exploited.
+(2) Hyperparameter search was limited to a few fixed settings; joint
+optimisation could improve all models.
+(3) Class imbalance affects macro-averaged metrics; per-class analysis
+provides a more granular picture.
+(4) Ablation runs used 15 epochs rather than 20 for compute efficiency,
+slightly under-estimating each configuration's potential.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Conclusion}
+% ─────────────────────────────────────────────────────────────────────────────
+
+I evaluated HOG+Random Forest, ResNet-18, and ViT-B/16 on Caltech-101
+under a consistent experimental protocol. The classical baseline reaches
+50.7\% Top-1 accuracy, confirming the value of hand-crafted features as a
+reference while highlighting their limitations. ResNet-18 achieves 95.3\%
+with only 508 seconds of fine-tuning on a T4 GPU, demonstrating the
+extraordinary efficiency of CNN transfer learning on small datasets.
+ViT-B/16 achieves 97.2\%, confirming that transformer architectures with
+ImageNet pretraining can outperform CNNs even at modest data scales, at
+the cost of substantially more compute ($\approx$79 minutes on a T4).
+
+The ablation studies yield two actionable insights for practitioners:
+(1) minimal, domain-appropriate augmentation outperforms aggressive
+augmentation when category-discriminative visual cues are present; and
+(2) SGD with momentum consistently outperforms adaptive optimizers in the
+fine-tuning regime on small datasets.
+
+Future directions include semi-supervised approaches to leverage unlabelled
+images, knowledge distillation from ViT to ResNet for efficient deployment,
+and augmentation policy search (e.g., RandAugment) tailored to fine-grained
+datasets.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\bibliographystyle{acl_natbib}
+\bibliography{references}
+
+\end{document}
